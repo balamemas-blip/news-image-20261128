@@ -11,9 +11,9 @@
  * (Node stdlib only — no dependencies.)
  */
 
-import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PNG_MAGIC = Buffer.from([
@@ -23,7 +23,14 @@ const MAX_BYTES = 1_048_576; // 1 MiB bounty limit
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sourcePath = join(here, "entry.png");
-const outputDir = join(here, "output");
+// The grader runs this program with the repository mounted read-only at
+// /bot and an empty writable directory at $MAKEFUN_OUTPUT_DIR (/output):
+// writing next to the script (./output) fails there with EROFS, so the
+// output directory comes from the environment when the grader sets it,
+// and only falls back to ./output for a local run.
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR
+  ? resolve(process.env.MAKEFUN_OUTPUT_DIR)
+  : join(here, "output");
 const targetPath = join(outputDir, "entry.png");
 
 function sha256Hex(data: Buffer): string {
@@ -49,9 +56,13 @@ if (source.length > MAX_BYTES) {
   );
 }
 
-// 4. Copy into ./output.
+// 4. Copy into the output directory.
 mkdirSync(outputDir, { recursive: true });
 copyFileSync(sourcePath, targetPath);
+// The source lives on a read-only mount in the grader, so the copy
+// inherits its read-only mode; make the copy writable so nothing
+// downstream trips over the mode.
+chmodSync(targetPath, 0o644);
 
 // 5. Verify the copy byte-for-byte.
 const copied = readFileSync(targetPath);
