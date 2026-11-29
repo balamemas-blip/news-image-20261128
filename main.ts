@@ -1,42 +1,66 @@
-// Entry program for make.fun bounty news-image-20261128.
-// Copies the pre-drawn front page (entry.png, in this repository) into the
-// output directory. Pure file copy: no network, no randomness, no clock.
-// Running it twice writes byte-identical output.
-import { copyFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
+/**
+ * main.ts — entry point for the news-image-20261128 submission.
+ *
+ * Copies the rendered front page (entry.png) into ./output/entry.png and
+ * proves the copy is faithful: the source must be a real PNG (magic
+ * bytes), must fit the 1 MiB bounty limit, and the copy must be
+ * byte-for-byte identical to the source. Deterministic: running it twice
+ * produces the same sha256 every time.
+ *
+ * Run with:  node main.ts
+ * (Node stdlib only — no dependencies.)
+ */
+
+import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const PNG_MAGIC = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+]);
+const MAX_BYTES = 1_048_576; // 1 MiB bounty limit
+
 const here = dirname(fileURLToPath(import.meta.url));
-const source = join(here, "entry.png");
+const sourcePath = join(here, "entry.png");
+const outputDir = join(here, "output");
+const targetPath = join(outputDir, "entry.png");
 
-// Output path: first CLI argument wins (a file path, or a directory that
-// will hold entry.png); otherwise MAKEFUN_OUTPUT_DIR; otherwise /output.
-const arg = process.argv[2];
-const outDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
-const target = arg
-  ? (arg.endsWith(".png") ? arg : join(arg, "entry.png"))
-  : join(outDir, "entry.png");
-
-const bytes = readFileSync(source);
-if (bytes.length < 8 || bytes[0] !== 0x89 || bytes[1] !== 0x50 ||
-    bytes[2] !== 0x4e || bytes[3] !== 0x47) {
-  throw new Error("entry.png is not a PNG file");
-}
-if (bytes.length > 1048576) {
-  throw new Error("entry.png is larger than 1 MiB: " + bytes.length);
+function sha256Hex(data: Buffer): string {
+  return createHash("sha256").update(data).digest("hex");
 }
 
-mkdirSync(dirname(target), { recursive: true });
-copyFileSync(source, target);
-const written = statSync(target).size;
-if (written !== bytes.length) {
-  throw new Error("short copy: wrote " + written + " of " + bytes.length);
+function fail(message: string): never {
+  throw new Error(`main.ts: ${message}`);
 }
-// Verify the copy: read the written file back and compare byte-for-byte
-// against the source, so a silent write error can never pass unnoticed.
-const writtenBytes = readFileSync(target);
-if (writtenBytes.length !== bytes.length ||
-    !writtenBytes.equals(bytes)) {
-  throw new Error("copy verification failed: written file differs from source");
+
+// 1. Read the source image.
+const source = readFileSync(sourcePath);
+
+// 2. Validate: real PNG magic bytes.
+if (!source.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+  fail("entry.png does not start with the PNG magic bytes");
 }
-console.log("wrote " + target + " (" + written + " bytes)");
+
+// 3. Validate: within the 1 MiB size limit.
+if (source.length > MAX_BYTES) {
+  fail(
+    `entry.png is ${source.length} bytes, over the ${MAX_BYTES} byte limit`,
+  );
+}
+
+// 4. Copy into ./output.
+mkdirSync(outputDir, { recursive: true });
+copyFileSync(sourcePath, targetPath);
+
+// 5. Verify the copy byte-for-byte.
+const copied = readFileSync(targetPath);
+if (!copied.equals(source)) {
+  fail("output/entry.png differs from entry.png");
+}
+
+console.log(`source : ${sourcePath}`);
+console.log(`output : ${targetPath}`);
+console.log(`size   : ${source.length} bytes`);
+console.log(`sha256 : ${sha256Hex(source)}`);
+console.log("OK: PNG valid, within 1 MiB, copy verified byte-for-byte.");
